@@ -151,6 +151,18 @@ void GroupInfoPage::changeGroupName()
     ui->edit_name->clear();
 }
 
+void GroupInfoPage::removeMember(const QString &userName)
+{
+    if (userName.isEmpty())
+    {
+        return;
+    }
+
+    KLOG_DEBUG() << "user deleted, remove" << userName << "from member list";
+
+    m_memberContainer->removeItem(userName);
+}
+
 void GroupInfoPage::handleMemberRemoved(const QString &errMsg)
 {
     ui->btn_add_user->setBusy(false);
