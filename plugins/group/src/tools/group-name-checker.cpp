@@ -13,8 +13,12 @@
  */
 
 #include "group-name-checker.h"
+
+#include <kiran-system-daemon/groups-i.h>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QRegularExpression>
-#include "group-manager.h"
+
 bool GroupNameChecker::isValid(const QString& name, QString& errorMessage)
 {
     errorMessage = "";
@@ -34,9 +38,19 @@ bool GroupNameChecker::isValid(const QString& name, QString& errorMessage)
         return false;
     }
 
-    // 检验用户组名是否为重复
-    if (!GroupManager::instance()->checkGroupNameAvaliable(name))
+    // 检验用户组名是否为重复：直接问后端这个名字在不在，
+    // 不再遍历本地所有用户组逐个取属性（用户组多的时候点"创建"会把界面卡住）
+    QDBusMessage request = QDBusMessage::createMethodCall(
+        GROUPS_DBUS_NAME,
+        GROUPS_OBJECT_PATH,
+        QStringLiteral("com.kylinsec.Kiran.SystemDaemon.Groups"),
+        QStringLiteral("FindGroupByName"));
+    request << name;
+
+    QDBusMessage reply = QDBusConnection::systemBus().call(request, QDBus::Block, 2000);
+    if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
     {
+        // 后端返回对象路径表示用户组已存在
         errorMessage = tr("Group name already exists");
         return false;
     }
