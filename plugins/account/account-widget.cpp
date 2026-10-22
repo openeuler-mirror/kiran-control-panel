@@ -12,8 +12,7 @@
  * Author:     liuxinhao <liuxinhao@kylinsec.com.cn>
  */
 #include "account-widget.h"
-#include "account.h"
-#include "accounts-global-info.h"
+#include "accounts-data-provider.h"
 #include "config.h"
 #include "hard-worker.h"
 #include "logging-category.h"
@@ -44,9 +43,15 @@ enum StackWidgetPageEnum
     PAGE_PASSWD_EXPIRATION_POLICY
 };
 
-AccountWidget::AccountWidget(QWidget *parent)
+AccountWidget::AccountWidget(bool showRoot, bool showPasswordExpirationPolicy, QWidget *parent)
     : QWidget(parent)
 {
+    // 用户信息跟着页面走：切分类时页面被销毁重建，代理与后台线程随之释放
+    // 账户列表要按事件实时更新锁定/头像，开启整服务属性变化订阅
+    m_accountsDataProvider = new AccountsDataProvider(this);
+    m_accountsDataProvider->setShowRoot(showRoot);
+    m_accountsDataProvider->setShowPasswordExpirationPolicy(showPasswordExpirationPolicy);
+
     m_workThread.start();
     m_hardworker = new HardWorker();
     m_hardworker->moveToThread(&m_workThread);
@@ -79,13 +84,11 @@ void AccountWidget::setCurrentUser(const QString &userPath)
     m_tabList->setCurrentRow(findIdx);
 }
 
-void AccountWidget::appendUser(const QString &userPath)
+void AccountWidget::appendUser(const QString &userPath,
+                               const QString &userName,
+                               QString iconFile,
+                               bool userLocked)
 {
-    auto accountUserBackend = DBusWrapper::Account::userInterface(userPath);
-    QString iconFile = accountUserBackend->icon_file();
-    QString userName = accountUserBackend->user_name();
-    bool userLocked = accountUserBackend->locked();
-
     QPixmap temp;
     if (iconFile.isEmpty() || !temp.load(iconFile))
     {
@@ -98,12 +101,13 @@ void AccountWidget::appendUser(const QString &userPath)
     item->setStatusDesc(userLocked ? tr("disable") : tr("enable"), userLocked ? QColor("#fa4949") : QColor("#43a3f2"));
     item->setData(ITEM_USER_OBJ_PATH_ROLE, userPath);
 
+    m_userItems.insert(userPath, item);
     m_tabList->addItem(item);
 }
 
 void AccountWidget::setDefaultSelectedUser()
 {
-    auto items = m_tabList->findItems(AccountsGlobalInfo::instance()->getCurrentUser(), Qt::MatchCaseSensitive);
+    auto items = m_tabList->findItems(m_accountsDataProvider->getCurrentUser(), Qt::MatchCaseSensitive);
     if (items.size() >= 1)
     {
         auto userItem = items.at(0);
@@ -170,11 +174,11 @@ void AccountWidget::initUI()
     //    scrollArea->setWidget(scrollAreaContentWidget);
     //    contentLayout->addWidget(scrollArea);
 
-    m_page_createUser = new CreateUserPage(m_stackWidget);
+    m_page_createUser = new CreateUserPage(m_accountsDataProvider, m_stackWidget);
     m_stackWidget->insertWidget(PAGE_CREATE_USER, m_page_createUser);
     initPageCreateUser();
 
-    m_page_userinfo = new UserInfoPage(m_stackWidget);
+    m_page_userinfo = new UserInfoPage(m_accountsDataProvider, m_stackWidget);
     m_stackWidget->insertWidget(PAGE_USER_INFO, m_page_userinfo);
     initPageUserInfo();
 
@@ -187,6 +191,10 @@ void AccountWidget::initUI()
     initPagePasswdExpirationPolicy();
 
     connectToInfoChange();
+
+    // 页面已经把信号接好，再触发加载
+    m_accountsDataProvider->loadUsers();
+
     QTimer::singleShot(0, this, &AccountWidget::setDefaultSelectedUser);
 }
 
@@ -221,14 +229,6 @@ void AccountWidget::initUserList()
     m_createUserItem = new QListWidgetItem(tr("Create new user"), m_tabList);
     m_createUserItem->setIcon(QIcon::fromTheme("krsvg-create-user-avatar"));
     m_tabList->addItem(m_createUserItem);
-
-    // 加载非系统用户
-    QList<QString> userObjList;
-    userObjList = AccountsGlobalInfo::instance()->getUserObjectPathList();
-    for (auto &iter : userObjList)
-    {
-        appendUser(iter);
-    }
 }
 
 void AccountWidget::initPageCreateUser()
@@ -314,9 +314,9 @@ void AccountWidget::initPageSelectAvatar()
 
 void AccountWidget::connectToInfoChange()
 {
-    connect(AccountsGlobalInfo::instance(), &AccountsGlobalInfo::UserAdded, this, &AccountWidget::onUserAdded);
-    connect(AccountsGlobalInfo::instance(), &AccountsGlobalInfo::UserDeleted, this, &AccountWidget::onUserDeleted);
-    connect(AccountsGlobalInfo::instance(), &AccountsGlobalInfo::UserPropertyChanged, this, &AccountWidget::onUserPropertyChanged);
+    connect(m_accountsDataProvider, &AccountsDataProvider::UserAdded, this, &AccountWidget::onUserAdded);
+    connect(m_accountsDataProvider, &AccountsDataProvider::UserDeleted, this, &AccountWidget::onUserDeleted);
+    connect(m_accountsDataProvider, &AccountsDataProvider::UserPropertyChanged, this, &AccountWidget::onUserPropertyChanged);
 }
 
 void AccountWidget::setMaskVisible(bool visible)
@@ -332,10 +332,20 @@ void AccountWidget::setMaskVisible(bool visible)
     }
 }
 
-void AccountWidget::onUserAdded(const QString &objectPath)
+void AccountWidget::onUserAdded(const QString &objectPath,
+                                const QString &userName,
+                                const QString &iconFile,
+                                bool locked)
 {
     KLOG_DEBUG(qLcAccount) << "on user added,add user" << objectPath << "to sidebar";
-    appendUser(objectPath);
+    appendUser(objectPath, userName, iconFile, locked);
+
+    if (objectPath == m_pendingCreatedUserPath && m_userItems.contains(objectPath))
+    {
+        QListWidgetItem *item = m_userItems.value(objectPath);
+        m_tabList->setCurrentRow(m_tabList->row(item));
+        m_pendingCreatedUserPath.clear();
+    }
 }
 
 void AccountWidget::onUserDeleted(const QString &objectPath)
@@ -361,6 +371,8 @@ void AccountWidget::onUserDeleted(const QString &objectPath)
     bool needResetSidebarItem = m_tabList->item(findIdx)->isSelected();
 
     QListWidgetItem *widgetItem = m_tabList->takeItem(findIdx);
+    // 索引里也要摘掉这一行，否则会留下已释放的指针
+    m_userItems.remove(objectPath);
     delete widgetItem;
 
     if (needResetSidebarItem)
@@ -376,35 +388,38 @@ void AccountWidget::onUserPropertyChanged(const QString &objectPath, const QStri
                            << " property name:" << propertyName
                            << " value:" << value;
 
-    // 侧边栏
-    if ((propertyName == "locked") || (propertyName == "icon_file"))
+    // 侧边栏：变化的属性和值都在这个事件里（PropertiesChanged 的 a{sv}），
+    // 按对象路径直接从索引里取到那一行，不再遍历列表、也不去后端重读
+    QListWidgetItem *item = m_userItems.value(objectPath);
+    if (item)
     {
-        for (int i = 0; i < m_tabList->count(); i++)
+        if (propertyName == "locked")
         {
-            QListWidgetItem *item = m_tabList->item(i);
-            QString itemUserPath = item->data(ITEM_USER_OBJ_PATH_ROLE).toString();
-            if (itemUserPath != objectPath)
-            {
-                continue;
-            }
-            auto accountAPI = DBusWrapper::Account::userInterface(itemUserPath);
-            QString userName = accountAPI->user_name();
-            QString iconFile = accountAPI->icon_file();
+            bool isLocked = value.toBool();
+            static_cast<KiranSidebarItem *>(item)->setStatusDesc(
+                isLocked ? tr("disable") : tr("enable"),
+                isLocked ? QColor("#fa4949") : QColor("#43a3f2"));
+        }
+        else if (propertyName == "icon_file")
+        {
+            QString iconFile = value.toString();
             QPixmap tempPixmap;
             if (iconFile.isEmpty() || !tempPixmap.load(iconFile))
             {
                 iconFile = ACCOUNT_DEFAULT_AVATAR;
             }
-
-            bool isLocked = accountAPI->locked();
-            item->setText(userName);
             item->setIcon(QIcon(iconFile));
-            ((KiranSidebarItem *)item)->setStatusDesc(isLocked ? tr("disable") : tr("enable"), isLocked ? QColor("#fa4949") : QColor("#43a3f2"));
-            break;
+        }
+        else if (propertyName == "user_name")
+        {
+            if (item->text() != value.toString())
+            {
+                item->setText(value.toString());
+            }
         }
     }
 
-    // 用户详情页面
+    // 用户详情页面字段多（uid、类型、密码策略…），只对当前显示的那一个用户按需重读
     QString currentUserPath = m_page_userinfo->getCurrentShowUserPath();
     if (objectPath == currentUserPath)
     {
@@ -424,22 +439,14 @@ void AccountWidget::onRequestIconPageForNewUser(const QString &iconPath)
 
 void AccountWidget::onRequestSetCurrentUser(const QString &userPath)
 {
-    // 保证在设置当前行时,新用户已在侧边栏创建节点
-    QTimer::singleShot(0, this, [=]()
-                       {
-                           int findIdx = -1;
-                           for (int i = 0; i < m_tabList->count(); i++)
-                           {
-                               if (m_tabList->item(i)->data(ITEM_USER_OBJ_PATH_ROLE) != userPath)
-                               {
-                                   continue;
-                               }
-                               findIdx = i;
-                               break;
-                           }
-                           Q_ASSERT(findIdx != -1);
-                           m_tabList->setCurrentRow(findIdx);
-                       });
+    if (m_userItems.contains(userPath))
+    {
+        QListWidgetItem *item = m_userItems.value(userPath);
+        m_tabList->setCurrentRow(m_tabList->row(item));
+        return;
+    }
+
+    m_pendingCreatedUserPath = userPath;
 }
 
 QSize AccountWidget::sizeHint() const
