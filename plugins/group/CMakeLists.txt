@@ -34,6 +34,7 @@ target_include_directories(
 target_link_libraries(
   ${TARGET_NAME} PRIVATE
   plugin-devel
+  accounts-core
   Qt5::Core
   Qt5::Gui
   Qt5::Svg

@@ -64,7 +64,7 @@ void UserLoader::load(const QStringList &objectPaths)
     {
         if (m_stopRequested.loadAcquire() != 0)
         {
-            KLOG_DEBUG(qLcAccount) << "user loader stopped," << paths.size() << "users not loaded";
+            KLOG_DEBUG(qLcAccountsCore) << "user loader stopped," << paths.size() << "users not loaded";
             break;
         }
 
@@ -72,7 +72,7 @@ void UserLoader::load(const QStringList &objectPaths)
         if (values.isEmpty())
         {
             // 读取失败，或者读取的途中该用户已经被删除
-            KLOG_WARNING(qLcAccount) << "fetch user values failed:" << objectPath;
+            KLOG_WARNING(qLcAccountsCore) << "fetch user values failed:" << objectPath;
             continue;
         }
 

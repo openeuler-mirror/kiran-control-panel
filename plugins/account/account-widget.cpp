@@ -48,7 +48,7 @@ AccountWidget::AccountWidget(bool showRoot, bool showPasswordExpirationPolicy, Q
 {
     // 用户信息跟着页面走：切分类时页面被销毁重建，代理与后台线程随之释放
     // 账户列表要按事件实时更新锁定/头像，开启整服务属性变化订阅
-    m_accountsDataProvider = new AccountsDataProvider(this);
+    m_accountsDataProvider = new AccountsDataProvider(this, true);
     m_accountsDataProvider->setShowRoot(showRoot);
     m_accountsDataProvider->setShowPasswordExpirationPolicy(showPasswordExpirationPolicy);
 

@@ -36,7 +36,10 @@ class AccountsDataProvider : public QObject
     Q_OBJECT
 public:
     /// @param parent 父对象
-    explicit AccountsDataProvider(QObject *parent = nullptr);
+    /// @param trackUserPropertyChanges 是否订阅整个服务的属性变化并下发 UserPropertyChanged。
+    ///        account 的账户列表需要按事件实时更新锁定/头像，传 true；
+    ///        group 只需要用户名，保持 false，不给总线增加额外消息负担
+    explicit AccountsDataProvider(QObject *parent = nullptr, bool trackUserPropertyChanges = false);
     ~AccountsDataProvider();
 
     QString rsaPublicKey();
@@ -68,7 +71,7 @@ signals:
                              QVariant value);
 
 private Q_SLOTS:
-    // 服务级订阅的回调，所有用户对象的属性变化都从这里出来
+    // 服务级订阅的回调，所有用户对象的属性变化都从这里出来（仅 trackUserPropertyChanges 时订阅）
     void handleDbusPropertiesChanged(const QDBusMessage &message);
     // 一个用户加载完成
     void handleUserLoaded(const QString &objectPath, const QVariantMap &values);
