@@ -22,11 +22,10 @@
 #include <QPainter>
 #include <QPainterPath>
 
-KiranRoundedTrayPopup::KiranRoundedTrayPopup(QWidget *parent)
-    : QWidget(parent)
+KiranRoundedTrayPopup::KiranRoundedTrayPopup(QWidget *parent, Qt::WindowFlags flags)
+    : QWidget(parent, flags)
 {
     setAttribute(Qt::WA_TranslucentBackground);
-    setWindowFlags(Qt::Popup | Qt::BypassWindowManagerHint);
     init();
 }
 
@@ -59,6 +58,11 @@ bool KiranRoundedTrayPopup::eventFilter(QObject *watched, QEvent *event)
     return QWidget::eventFilter(watched, event);
 }
 
+int KiranRoundedTrayPopup::getMargin() const
+{
+    return m_margin;
+}
+
 void KiranRoundedTrayPopup::setContentWidget(QWidget *widget)
 {
     if (m_contentWidget != nullptr)
@@ -84,7 +88,7 @@ void KiranRoundedTrayPopup::init()
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->setSpacing(0);
-    layout->setMargin(8);
+    layout->setMargin(m_margin);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
 
     auto roundedFrame = new KiranRoundedWindowFrame(this);
