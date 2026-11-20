@@ -12,7 +12,7 @@
  * Author:     wangshichang <shichang@isrc.iscas.ac.cn>
  */
 #include "group-page.h"
-#include "accounts-global-info.h"
+#include "accounts-data-provider.h"
 #include "add-users-page/add-users-page.h"
 #include "create-group-page/create-group-page.h"
 #include "group-info-page/group-info-page.h"
@@ -29,11 +29,16 @@
 #include <QStackedWidget>
 #include <QTimer>
 
+
 #define ITEM_GROUP_OBJ_PATH_ROLE Qt::UserRole + 1
 
 GroupPage::GroupPage(QWidget *parent)
     : QWidget(parent)
 {
+    // 用户组、用户信息都跟着页面走：切分类时页面被销毁重建，加载线程随之释放
+    m_groupManager = new GroupManager(this);
+    m_accountsDataProvider = new AccountsDataProvider(this);
+
     m_workThread.start();
     m_groupInterface = new GroupInterface();
     m_groupInterface->moveToThread(&m_workThread);
@@ -41,6 +46,10 @@ GroupPage::GroupPage(QWidget *parent)
     KLOG_INFO() << "WorkThread:" << m_workThread.currentThreadId();
     KLOG_INFO() << "current Thread:" << QThread::currentThreadId();
     initUI();
+
+    // 页面已经把信号接好，再触发加载
+    m_groupManager->loadGroups();
+    m_accountsDataProvider->loadUsers();
 }
 
 GroupPage::~GroupPage()
@@ -93,11 +102,11 @@ void GroupPage::initUI()
     m_stackWidget->insertWidget(PAGE_CREATE_GROUP, m_pageCreateGroup);
     initPageCreateGroup();
 
-    m_pageGroupInfo = new GroupInfoPage(m_stackWidget);
+    m_pageGroupInfo = new GroupInfoPage(m_groupManager, m_stackWidget);
     m_stackWidget->insertWidget(PAGE_GROUP_INFO, m_pageGroupInfo);
     initPageGroupInfo();
 
-    m_pageAddUsers = new AddUsersPage(m_stackWidget);
+    m_pageAddUsers = new AddUsersPage(m_groupManager, m_stackWidget);
     m_stackWidget->insertWidget(PAGE_ADD_USERS, m_pageAddUsers);
     initPageAddUsers();
 
@@ -139,43 +148,6 @@ void GroupPage::initGroupList()
     m_createGroupItem = new QListWidgetItem(tr("Create new group"), m_tabList);
     m_createGroupItem->setIcon(QIcon::fromTheme("krsvg-create-group-icon"));
     m_tabList->addItem(m_createGroupItem);
-
-    QList<QString> groupObjList;
-    groupObjList = GroupManager::instance()->getGroupList();
-
-    GroupManager::GroupInfo groupInfo;
-    for (auto &iter : groupObjList)
-    {
-        if (GroupManager::instance()->getGroupInfo(iter, groupInfo))
-        {
-            if (groupInfo.isNotSystemGroup)
-            {
-                auto groupName = groupInfo.name;
-                auto item = new KiranSidebarItem(groupName, m_tabList);
-                item->setIcon(QIcon::fromTheme("krsvg-group-icon"));
-                item->setData(ITEM_GROUP_OBJ_PATH_ROLE, iter);
-                m_tabList->addItem(item);
-            }
-        }
-    }
-}
-
-void GroupPage::appendSidebarItem(const QString &groupPath)
-{
-    KLOG_INFO() << "current Thread:" << QThread::currentThreadId();
-
-    GroupManager::GroupInfo groupInfo;
-    if (GroupManager::instance()->getGroupInfo(groupPath, groupInfo))
-    {
-        if (groupInfo.isNotSystemGroup)
-        {
-            auto item = new KiranSidebarItem(groupInfo.name, m_tabList);
-            item->setIcon(QIcon::fromTheme("krsvg-group-icon"));
-            item->setData(ITEM_GROUP_OBJ_PATH_ROLE, groupPath);
-            m_tabList->addItem(item);
-            m_tabList->setCurrentItem(item);
-        }
-    }
 }
 
 void GroupPage::deleteSidebarItem(const QString &groupPath)
@@ -206,7 +178,7 @@ void GroupPage::updateSidebarItem(const QString &groupPath)
         if (item->data(ITEM_GROUP_OBJ_PATH_ROLE) == groupPath)
         {
             GroupManager::GroupInfo groupInfo;
-            if (GroupManager::instance()->getGroupInfo(groupPath, groupInfo))
+            if (m_groupManager->getGroupInfo(groupPath, groupInfo))
             {
                 item->setText(groupInfo.name);
                 m_tabList->setCurrentItem(item);
@@ -222,11 +194,38 @@ void GroupPage::updateSidebarItem(const QString &groupPath)
 
 void GroupPage::initPageCreateGroup()
 {
+    // 创建用户组页的成员候选列表跟随用户增减
+    connect(this, &GroupPage::userAdded, m_pageCreateGroup, &CreateGroupPage::appendUser);
+    connect(this, &GroupPage::userDeleted, m_pageCreateGroup, &CreateGroupPage::removeUser);
+
     // 创建用户组
     connect(m_pageCreateGroup, &CreateGroupPage::requestCreateGroup,
             m_groupInterface, &GroupInterface::doCreateGroup);
     connect(m_groupInterface, &GroupInterface::sigCreateGroupDone,
             m_pageCreateGroup, &CreateGroupPage::handleGroupAdded);
+    connect(m_groupInterface, &GroupInterface::sigCreateGroupDone,
+            this, &GroupPage::handleGroupCreated);
+}
+
+void GroupPage::handleGroupCreated(const QString &groupPath, const QString &errMsg)
+{
+    if (!errMsg.isEmpty() || groupPath.isEmpty())
+    {
+        return;
+    }
+
+    m_pendingCreatedGroupPath = groupPath;
+
+    for (int i = 0; i < m_tabList->count(); i++)
+    {
+        QListWidgetItem *item = m_tabList->item(i);
+        if (item->data(ITEM_GROUP_OBJ_PATH_ROLE).toString() == groupPath)
+        {
+            m_tabList->setCurrentItem(item);
+            m_pendingCreatedGroupPath.clear();
+            break;
+        }
+    }
 }
 
 void GroupPage::initPageGroupInfo()
@@ -236,6 +235,9 @@ void GroupPage::initPageGroupInfo()
                 m_stackWidget->setCurrentIndex(PAGE_ADD_USERS);
                 m_pageAddUsers->updateUsersList(groupPath);
             });
+
+    // 用户组信息页的成员列表跟随用户删除
+    connect(this, &GroupPage::userDeleted, m_pageGroupInfo, &GroupInfoPage::removeMember);
 
     // 从用户组移除用户
     connect(m_pageGroupInfo, &GroupInfoPage::requestRemoveMember,
@@ -265,6 +267,10 @@ void GroupPage::initPageAddUsers()
     connect(m_pageAddUsers, &AddUsersPage::requestGroupInfoPage, [this]()
             { m_stackWidget->setCurrentIndex(PAGE_GROUP_INFO); });
 
+    // 添加成员页的候选列表跟随用户增减
+    connect(this, &GroupPage::userAdded, m_pageAddUsers, &AddUsersPage::appendUser);
+    connect(this, &GroupPage::userDeleted, m_pageAddUsers, &AddUsersPage::removeUser);
+
     // 添加用户到用户组
     connect(m_pageAddUsers, &AddUsersPage::requestAddUserToGroup,
             m_groupInterface, &GroupInterface::doAddUserToGroup);
@@ -274,9 +280,49 @@ void GroupPage::initPageAddUsers()
 
 void GroupPage::connectToInfoChange()
 {
-    connect(GroupManager::instance(), &GroupManager::GroupAdded, this, &GroupPage::addGroup);
-    connect(GroupManager::instance(), &GroupManager::GroupDeleted, this, &GroupPage::deleteGroup);
-    connect(GroupManager::instance(), &GroupManager::GroupChanged, this, &GroupPage::handleGroupChanged);
+    connect(m_groupManager, &GroupManager::GroupAdded, this, &GroupPage::addGroup);
+    connect(m_groupManager, &GroupManager::GroupDeleted, this, &GroupPage::deleteGroup);
+    connect(m_groupManager, &GroupManager::GroupChanged, this, &GroupPage::handleGroupChanged);
+    connect(m_accountsDataProvider, &AccountsDataProvider::UserAdded,
+            this, &GroupPage::handleUserAdded);
+    connect(m_accountsDataProvider, &AccountsDataProvider::UserDeleted,
+            this, &GroupPage::handleUserDeleted);
+}
+
+void GroupPage::handleUserAdded(const QString &objectPath, const QString &userName,
+                                const QString &iconFile, bool locked)
+{
+    // 下发 UserAdded 的展示值里有头像和锁定状态，group 的页面只需要用户名
+    Q_UNUSED(iconFile);
+    Q_UNUSED(locked);
+
+    if (userName.isEmpty())
+    {
+        // 属性读取失败，或者读取途中用户已经被删，没有名字就不往页面上加
+        KLOG_WARNING() << "user added without name, ignore, object path:" << objectPath;
+        return;
+    }
+
+    m_userNameByPath.insert(objectPath, userName);
+
+    // 页面不直接接服务，由这里统一转发
+    emit userAdded(userName);
+}
+
+void GroupPage::handleUserDeleted(const QString &objectPath)
+{
+    const QString userName = m_userNameByPath.take(objectPath);
+    if (userName.isEmpty())
+    {
+        // 没记录过名字，说明页面还没收到过这个用户的 UserAdded，界面上也就没有它的条目。
+        // 加载线程投递的 UserAdded 若比删除信号还晚到（窗口极小），才会残留一条，重开页面即恢复
+        KLOG_WARNING() << "user deleted without known name, object path:" << objectPath;
+        return;
+    }
+
+    KLOG_DEBUG() << "user deleted, forward" << userName << "to group pages, object path:" << objectPath;
+
+    emit userDeleted(userName);
 }
 
 void GroupPage::setDefaultSiderbarItem()
@@ -302,10 +348,25 @@ void GroupPage::jumpToPage(StackWidgetPageEnum page)
     }
 }
 
-void GroupPage::addGroup(const QString &groupPath)
+void GroupPage::addGroup(const QString &groupPath, const QString &groupName, qlonglong gid)
 {
     KLOG_DEBUG() << "on group added, add group" << groupPath << "to sidebar";
-    appendSidebarItem(groupPath);
+
+    if (gid < 1000 || gid >= 65534)
+    {
+        return;
+    }
+
+    auto item = new KiranSidebarItem(groupName, m_tabList);
+    item->setData(ITEM_GROUP_OBJ_PATH_ROLE, groupPath);
+    item->setIcon(QIcon::fromTheme("krsvg-group-icon"));
+    m_tabList->addItem(item);
+
+    if (groupPath == m_pendingCreatedGroupPath)
+    {
+        m_tabList->setCurrentItem(item);
+        m_pendingCreatedGroupPath.clear();
+    }
 }
 
 void GroupPage::deleteGroup(const QString &groupPath)

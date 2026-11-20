@@ -12,12 +12,10 @@
  * Author:     wangshichang <shichang@isrc.iscas.ac.cn>
  */
 #include "group-info-page.h"
-#include "accounts-global-info.h"
 #include "group-manager.h"
 #include "group-name-checker.h"
 #include "group-name-validator.h"
 #include "kiran-tips/kiran-tips.h"
-#include "ksd_accounts_user_proxy.h"
 #include "ui_group-info-page.h"
 #include "user-list-item.h"
 #include "users-container.h"
@@ -39,8 +37,8 @@ enum NameEditor
     NAME_EDIT
 };
 
-GroupInfoPage::GroupInfoPage(QWidget *parent)
-    : QWidget(parent), ui(new Ui::GroupInfoPage)
+GroupInfoPage::GroupInfoPage(GroupManager *groupManager, QWidget *parent)
+    : QWidget(parent), ui(new Ui::GroupInfoPage), m_groupManager(groupManager)
 {
     ui->setupUi(this);
     initUI();
@@ -96,7 +94,7 @@ void GroupInfoPage::updateInfo()
     m_errorTip->hideTip();
 
     GroupManager::GroupInfo groupInfo;
-    if (GroupManager::instance()->getGroupInfo(m_curShowGroupPath, groupInfo))
+    if (m_groupManager->getGroupInfo(m_curShowGroupPath, groupInfo))
     {
         m_gid = groupInfo.gid;
 
@@ -114,6 +112,7 @@ void GroupInfoPage::updateInfo()
                 appendMemberListItem(iter);
             }
         }
+        m_memberContainer->adjustSizeToItmes();
     }
 }
 
@@ -150,6 +149,18 @@ void GroupInfoPage::changeGroupName()
 
     emit requestChangeGroupName(m_curShowGroupPath, ui->edit_name->text());
     ui->edit_name->clear();
+}
+
+void GroupInfoPage::removeMember(const QString &userName)
+{
+    if (userName.isEmpty())
+    {
+        return;
+    }
+
+    KLOG_DEBUG() << "user deleted, remove" << userName << "from member list";
+
+    m_memberContainer->removeItem(userName);
 }
 
 void GroupInfoPage::handleMemberRemoved(const QString &errMsg)

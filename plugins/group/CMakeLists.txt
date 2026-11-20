@@ -9,14 +9,7 @@ kiran_qt5_add_dbus_interface_ex(
   KCD_GROUP_ADMIN_LIST_SRC
   data/com.kylinsec.Kiran.SystemDaemon.Groups.Group.xml
   ksd_group_admin_list_proxy KSDGroupAdminListProxy)
-kiran_qt5_add_dbus_interface_ex(
-  KCD_ACCOUNTS_SRC data/com.kylinsec.Kiran.SystemDaemon.Accounts.xml
-  ksd_accounts_proxy KSDAccountsProxy)
-kiran_qt5_add_dbus_interface_ex(
-  KCD_ACCOUNTS_USER_SRC data/com.kylinsec.Kiran.SystemDaemon.Accounts.User.xml
-  ksd_accounts_user_proxy KSDAccountsUserProxy)
-list(APPEND GROUP_SRC ${KCD_GROUP_ADM_SRC} ${KCD_GROUP_ADMIN_LIST_SRC}
-     ${KCD_ACCOUNTS_SRC} ${KCD_ACCOUNTS_USER_SRC})
+list(APPEND GROUP_SRC ${KCD_GROUP_ADM_SRC} ${KCD_GROUP_ADMIN_LIST_SRC})
 
 add_library(
   ${TARGET_NAME} SHARED ${GROUP_SRC})
@@ -41,6 +34,7 @@ target_include_directories(
 target_link_libraries(
   ${TARGET_NAME} PRIVATE
   plugin-devel
+  accounts-core
   Qt5::Core
   Qt5::Gui
   Qt5::Svg

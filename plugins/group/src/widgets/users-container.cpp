@@ -16,6 +16,7 @@
 #include <qt5-log-i.h>
 #include <QBoxLayout>
 #include <QScrollArea>
+#include <QScroller>
 #include "user-list-item.h"
 void deleteAllItemOfLayout(QLayout* layout)
 {
@@ -51,7 +52,6 @@ UsersContainer::~UsersContainer()
 void UsersContainer::addItem(UserListItem* widget)
 {
     m_containerLayout->addWidget(widget, 0);
-    adjustSizeToItmes();
 }
 
 void UsersContainer::setItemVisible(const QString& name, bool visible)
@@ -69,6 +69,31 @@ void UsersContainer::setItemVisible(const QString& name, bool visible)
             }
         }
     }
+}
+
+bool UsersContainer::removeItem(const QString& name)
+{
+    for (int i = 0; i < m_containerLayout->count(); ++i)
+    {
+        auto layoutItem = m_containerLayout->itemAt(i);
+        if (!layoutItem || !layoutItem->widget())
+        {
+            continue;
+        }
+
+        auto item = qobject_cast<UserListItem*>(layoutItem->widget());
+        if (item && item->name() == name)
+        {
+            // 先脱离布局，再延后删除：调用点可能正在这个条目的信号处理栈里
+            m_containerLayout->removeWidget(item);
+            item->setParent(nullptr);
+            item->deleteLater();
+            adjustSizeToItmes();
+            return true;
+        }
+    }
+
+    return false;
 }
 
 QList<UserListItem*> UsersContainer::getSelectedItems()
@@ -107,6 +132,7 @@ void UsersContainer::init()
     m_scrollArea->setSizeAdjustPolicy(QScrollArea::AdjustToContents);
     m_scrollArea->setFrameStyle(QFrame::NoFrame);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    QScroller::grabGesture(m_scrollArea, QScroller::LeftMouseButtonGesture);
     m_mainLayout->addWidget(m_scrollArea);
 
     m_contentWidget = new QWidget(this);
