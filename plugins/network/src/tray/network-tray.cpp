@@ -16,6 +16,9 @@
 #include <qt5-log-i.h>
 #include <style-palette.h>
 #include <NetworkManagerQt/Settings>
+#include <QApplication>
+#include <QEvent>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QPainter>
@@ -23,6 +26,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QX11Info>
 #include "config.h"
 #include "logging-category.h"
 #include "status-notification.h"
@@ -41,17 +45,51 @@ using namespace NetworkManager;
 #define MAX_HEIGHT 868
 
 NetworkTray::NetworkTray(QWidget *parent)
-    : KiranRoundedTrayPopup(parent),
+    : KiranRoundedTrayPopup(parent, Qt::Window | Qt::FramelessWindowHint),
       m_wiredTrayPage(nullptr),
       m_wirelessTrayPage(nullptr),
       m_unavailableWidget(nullptr)
 {
+    // 由于Qt::Tool类型窗口需要设置父窗口，否则窗口管理器会告警。
+    // 因此采用Qt::Window类型并保留 X11 工具窗类型,将其排除在任务栏或分页器之外。仅对X11平台生效。
+    setAttribute(Qt::WA_X11NetWmWindowTypeUtility);
+
     init();
 }
 
 NetworkTray::~NetworkTray()
 {
     m_statusNotifierManager->deleteLater();
+}
+
+bool NetworkTray::event(QEvent *event)
+{
+    if (event->type() == QEvent::WindowDeactivate && isVisible())
+    {
+        // 设备下拉框、菜单等子弹出窗打开时，不关闭主弹窗
+        if (QApplication::activePopupWidget() ||
+            QApplication::activeModalWidget())
+        {
+            return KiranRoundedTrayPopup::event(event);
+        }
+
+        // 窗口失活时关闭弹窗。
+        hide();
+    }
+
+    return KiranRoundedTrayPopup::event(event);
+}
+
+void NetworkTray::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape)
+    {
+        event->accept();
+        hide();
+        return;
+    }
+
+    KiranRoundedTrayPopup::keyPressEvent(event);
 }
 
 void NetworkTray::init()
@@ -298,15 +336,24 @@ void NetworkTray::handleNetworkSettingClicked()
 void NetworkTray::showOrHideTrayPage()
 {
     if (this->isVisible())
-        this->hide();
-    else
     {
-        setTrayPagePos();
-        // XXX:托盘界面在不可见的情况，不方便去修改size和位置，暂时先显示后在调整大小和位置
-        // this->setFixedSize(258, 258);
-        this->show();
-        QTimer::singleShot(50, this, [this]()
-                           {
+        this->hide();
+        return;
+    }
+
+    setTrayPagePos();
+    // XXX:托盘界面在不可见的情况，不方便去修改size和位置，暂时先显示后在调整大小和位置
+    // this->setFixedSize(258, 258);
+    this->show();
+    // Qt XCB 发送 _NET_ACTIVE_WINDOW 时使用 QX11Info::appTime() 作为时间戳；
+    // 不主动刷新时可能携带旧时间戳，窗口管理器会判定时间戳落后并打印告警。
+    QX11Info::setAppTime(QX11Info::getTimestamp());
+    this->raise();
+    // 让弹窗成为 X 输入焦点，Onboard 的 XTEST 按键才能进入密码框
+    this->activateWindow();
+
+    QTimer::singleShot(50, this, [this]()
+                       {
                                     /**
                                      * 1、当同时存在有线和无线网络托盘页面时，使用adjustSize已经能够得到较好的伸缩效果
                                      * 2、当有线或无线只有其一时，最小sizeHint height为50,但adjustSize调整的window尺寸最小为（200,100）
@@ -320,7 +367,6 @@ void NetworkTray::showOrHideTrayPage()
                                         this->resize(this->sizeHint());
                                     }
                                 setTrayPagePos(); });
-    }
 }
 
 void NetworkTray::setTrayPagePos()
@@ -330,7 +376,7 @@ void NetworkTray::setTrayPagePos()
 
     getTrayGeometry();
     // 抵消KiranRoundedTrayPopup的margin
-    int offset = 8;
+    const int offset = this->getMargin();
     int showPosY;
     // 托盘程序在顶端
     if (m_yTray == 0)

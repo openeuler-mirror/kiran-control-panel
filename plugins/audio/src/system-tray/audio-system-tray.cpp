@@ -172,24 +172,17 @@ void AudioSystemTray::handleAudioTrayClicked(QSystemTrayIcon::ActivationReason r
 
 void AudioSystemTray::setVolumeSettingPos()
 {
+    positionTrayPopup(m_volumenPopup);
+}
+
+void AudioSystemTray::positionTrayPopup(KiranRoundedTrayPopup *popup)
+{
     getTrayGeometry();
-    int offset = 8;  // KiranRoundedTrayPopup 的margin为8
-    int pageWidth = 300;
-    int pageHeight = 66;
-
-    int showPosY; 
-    // 托盘程序在顶端
-    if(m_yTray == 0)
-    {
-        showPosY  = m_heightTray - offset;
-    }
-    else
-    {
-        //托盘程序在底部
-        showPosY = m_yTray - pageHeight - offset;
-    }
-
-    m_volumenPopup->setGeometry(m_xTray - pageWidth / 2, showPosY, pageWidth, pageHeight);
+    popup->adjustSize();
+    // 弹窗尺寸已包含上下边距，按可见边框与面板对齐。
+    const int offset = popup->getMargin();
+    const int showPosY = m_yTray == 0 ? m_heightTray - offset : m_yTray - popup->height() + offset;
+    popup->move(m_xTray - popup->width() / 2, showPosY);
 }
 
 void AudioSystemTray::handleMixedSettingClicked()
@@ -198,16 +191,9 @@ void AudioSystemTray::handleMixedSettingClicked()
     m_mixedPopup->show();
 }
 
-// XXX:弹出MixedSetting界面调整
 void AudioSystemTray::setMixedSettingPos()
 {
-    getTrayGeometry();
-    int offset = 8;  // KiranRoundedTrayPopup 的margin为8
-    int height = m_mixedSettingPage->getHeight();
-    int width = m_mixedPopup->sizeHint().width();
-
-    m_mixedPopup->setFixedHeight(height + offset * 2);
-    m_mixedPopup->move(m_xTray - width / 2, m_yTray - height - offset);
+    positionTrayPopup(m_mixedPopup);
 }
 
 void AudioSystemTray::handleAdjustedMixedSettingPageSize()

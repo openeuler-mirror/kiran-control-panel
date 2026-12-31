@@ -46,6 +46,7 @@ public slots:
     void handleAdjustedMixedSettingPageSize();
 
 private:
+    void positionTrayPopup(KiranRoundedTrayPopup *popup);
     void initVolumeSettingPage(QString objectPath);
     void initMixedSettingPage();
     void initTrayIcon();

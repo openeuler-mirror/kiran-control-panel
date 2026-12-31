@@ -231,6 +231,8 @@ void TrayItemWidget::showInputPasswordWidget()
     ui->inputTextEdit->setEchoMode(QLineEdit::Password);
     ui->inputTextEdit->setPlaceholderText(tr("Please input password"));
     ui->inputTextConnectButton->setEnabled(true);
+    // 保证 Onboard 的按键进入密码框
+    ui->inputTextEdit->setFocus();
 }
 
 void TrayItemWidget::showInputSsidWidget()
@@ -240,6 +242,7 @@ void TrayItemWidget::showInputSsidWidget()
     ui->inputTextEdit->setEchoMode(QLineEdit::Normal);
     ui->inputTextEdit->setPlaceholderText(tr("Please input a network name"));
     ui->inputTextConnectButton->setEnabled(true);
+    ui->inputTextEdit->setFocus();
 }
 void TrayItemWidget::handleInputText()
 {

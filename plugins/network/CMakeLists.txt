@@ -77,6 +77,7 @@ target_include_directories(${TRAY_PROCESS} PRIVATE
 target_link_libraries(${TRAY_PROCESS}
         common-widgets
         Qt5::Core Qt5::Gui Qt5::Widgets Qt5::DBus Qt5::Network Qt5::Svg
+        Qt5::X11Extras
         ${KIRAN_WIDGETS_LIBRARIES}
         ${KLOG_LIBRARIES}
         ${LIBNOTIFY_LIBRARIES}
